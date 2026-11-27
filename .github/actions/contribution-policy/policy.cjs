@@ -209,17 +209,19 @@ async function run({ github, context, core, start, now = Date.now() }) {
       const current = await getPR(pr.number);
       return current.state === 'open' && current.head.sha === pr.head.sha && current.body === pr.body && !hasLabel(current, config.pinnedLabel) && await eligible(current);
     };
-    if (!await canClose()) return;
+    if (!await canClose()) return false;
     // Durable retry marker: token-authored closes do not start another run.
     await addLabel(pr.number, config.cleanupLabel);
-    await say(pr.number, 'closure', `${reason}\n\nSee the [contribution guide](https://github.com/kubescape/project-governance/blob/main/CONTRIBUTING.md).`);
-    if (!await canClose()) { await removeLabel(pr.number, config.cleanupLabel); return; }
+    const prior = (await comments(pr.number)).find(c => botComment(c, '<!-- kubescape-policy:check -->'));
+    await say(pr.number, 'closure', `${prior?.body.includes(reason) ? 'Closing this PR for the reason given above.' : reason}\n\nSee the [contribution guide](https://github.com/kubescape/project-governance/blob/main/CONTRIBUTING.md).`);
+    if (!await canClose()) { await removeLabel(pr.number, config.cleanupLabel); return false; }
     await api.pulls.update({ ...repo, pull_number: pr.number, state: 'closed' });
     // Keep the cached list consistent before checking duplicates or releasing
     // assignments. Do not paginate the entire repository after each closure.
     if (openPRSnapshot) openPRSnapshot = openPRSnapshot.filter(p => p.number !== pr.number);
     await releaseClosedPR(await getPR(pr.number));
     await removeLabel(pr.number, config.cleanupLabel);
+    return true;
   }
   async function assessLinks(pr) {
     const failures = [];
@@ -305,12 +307,15 @@ async function run({ github, context, core, start, now = Date.now() }) {
         summary: results.map(r => `#${r.pr.number}: ${r.failures.length ? r.failures.join(' ') : 'Passed or exempt.'}`).join('\n\n').slice(0, 65000) || 'No open PRs remain on this commit.' } });
     for (const { pr: current, failures, closures } of results) {
       await attempt(`PR #${current.number} follow-up`, async () => {
-        if (failures.length) await say(current.number, 'check', failures.join('\n\n'));
-        else if ((await comments(current.number)).some(c => botComment(c, '<!-- kubescape-policy:check -->'))) await say(current.number, 'check', 'The issue triage, assignment and duplicate PR checks now pass.');
+        let closed = false;
         if (closures.length) {
           const reason = closures[0];
-          await closePR(current, reason, async fresh => (await assessLinks(fresh)).closures.includes(reason));
+          closed = await closePR(current, reason, async fresh => (await assessLinks(fresh)).closures.includes(reason));
         }
+        // A closed PR already received its reason in the closure comment.
+        const shown = closed ? failures.filter(f => f !== closures[0]) : failures;
+        if (shown.length) await say(current.number, 'check', shown.join('\n\n'));
+        else if (!failures.length && (await comments(current.number)).some(c => botComment(c, '<!-- kubescape-policy:check -->'))) await say(current.number, 'check', 'The issue triage, assignment and duplicate PR checks now pass.');
       });
     }
   }

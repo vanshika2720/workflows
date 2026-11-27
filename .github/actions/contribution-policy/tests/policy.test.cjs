@@ -77,6 +77,55 @@ test('only maintainers can use manual assignment commands', async () => {
   assert.equal(f.state.issues.get(1).assignees[0].login, 'bob');
 });
 
+const botComments = (f, number) => (f.state.comments.get(number) ?? []).filter(c => c.user.type === 'Bot');
+const markerOf = c => c.body.match(/kubescape-policy:([\w-]+)/)[1];
+
+test('a PR closed by the policy gets one comment carrying the reason', async () => {
+  const f = fixture({ issues: [issue(1, { assignees: [user('bob')] })], prs: [pr()] });
+  await f.execute('pull_request_target', { action: 'opened', pull_request: { number: 10 } });
+  assert.equal(f.state.prs.get(10).state, 'closed');
+  const comments = botComments(f, 10);
+  assert.deepEqual(comments.map(markerOf), ['closure']);
+  assert.match(comments[0].body, /You are not assigned to issue #1/);
+  assert.equal(f.state.checkWrites.at(-1).conclusion, 'failure');
+});
+
+test('a failure the closure does not cover still gets a check comment', async () => {
+  const f = fixture({ issues: [issue(1, { assignees: [user('bob')] }), issue(2, { assignees: [user('bob')] })], prs: [pr(10, { body: 'Fixes #1\nRefs #2' })] });
+  await f.execute('pull_request_target', { action: 'opened', pull_request: { number: 10 } });
+  assert.equal(f.state.prs.get(10).state, 'closed');
+  const byMarker = Object.fromEntries(botComments(f, 10).map(c => [markerOf(c), c.body]));
+  assert.match(byMarker.closure, /issue #1/);
+  assert.match(byMarker.check, /issue #2/);
+  assert.doesNotMatch(byMarker.check, /issue #1/);
+});
+
+test('a pinned PR that is not closed keeps its check comment', async () => {
+  const f = fixture({ issues: [issue(1, { assignees: [user('bob')] })], prs: [pr(10, { labels: [label(config.pinnedLabel)] })] });
+  await f.execute('pull_request_target', { action: 'opened', pull_request: { number: 10 } });
+  assert.equal(f.state.prs.get(10).state, 'open');
+  assert.deepEqual(botComments(f, 10).map(markerOf), ['check']);
+});
+
+test('a PR edited between the check and the close is closed by the next run without repeating the reason', async () => {
+  const f = fixture({ issues: [issue(1, { assignees: [user('bob')] })], prs: [pr()] });
+  const update = f.github.rest.checks.update;
+  let edited = false;
+  f.github.rest.checks.update = async a => {
+    const result = await update(a);
+    if (!edited && a.status === 'completed') { edited = true; f.state.prs.get(10).body += '\n\n- [x] checklist'; }
+    return result;
+  };
+  await f.execute('pull_request_target', { action: 'opened', pull_request: { number: 10 } });
+  assert.equal(f.state.prs.get(10).state, 'open'); // the body changed under the first run
+  await f.execute('pull_request_target', { action: 'edited', pull_request: { number: 10 } });
+  assert.equal(f.state.prs.get(10).state, 'closed');
+  const byMarker = Object.fromEntries(botComments(f, 10).map(c => [markerOf(c), c.body]));
+  assert.match(byMarker.check, /You are not assigned/);
+  assert.match(byMarker.closure, /for the reason given above/);
+  assert.doesNotMatch(byMarker.closure, /You are not assigned/);
+});
+
 test('new issues get needs-triage even when created without a template', async () => {
   const f = fixture({ issues: [issue(1)] });
   f.state.events.set(1, []);

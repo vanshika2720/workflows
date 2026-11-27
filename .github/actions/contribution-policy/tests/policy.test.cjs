@@ -69,12 +69,27 @@ test('command retries do not duplicate assignment or confirmation; fake bot mark
   assert.equal(g.state.issues.get(1).assignees[0].login, 'alice');
 });
 
-test('only maintainers can use manual assignment commands', async () => {
+test('only triagers and maintainers can use manual assignment commands', async () => {
   const f = fixture({ issues: [issue(1)] });
+  f.state.permissions.set('triager', 'triage');
+  f.state.permissions.set('reader', 'read');
   await f.command(1, '/assign @bob');
+  await f.command(1, '/assign @bob', 'reader');
+  assert.equal(f.state.issues.get(1).assignees.length, 0);
+  await f.command(1, '/assign @bob', 'triager');
+  assert.equal(f.state.issues.get(1).assignees[0].login, 'bob');
+  await f.command(1, '/unassign @bob', 'triager');
   assert.equal(f.state.issues.get(1).assignees.length, 0);
   await f.command(1, '/assign @bob', 'maintainer');
   assert.equal(f.state.issues.get(1).assignees[0].login, 'bob');
+});
+
+test('assigning through the command keeps the needs-triage label', async () => {
+  const f = fixture({ issues: [issue(1, { labels: [label(config.needsTriageLabel)] })] });
+  f.state.permissions.set('triager', 'triage');
+  await f.command(1, '/assign @bob', 'triager');
+  assert.equal(f.state.issues.get(1).assignees.length, 0);
+  assert.ok(f.state.issues.get(1).labels.some(l => l.name === config.needsTriageLabel));
 });
 
 test('new issues get needs-triage even when created without a template', async () => {

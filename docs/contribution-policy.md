@@ -19,8 +19,9 @@ apply after activation, including to draft PRs.
 3. A contributor can hold at most **three open issue assignments per repository**, including
    manually assigned issues. There is no open-PR limit. At most two of those
    assignments can carry any one of `good first issue` or `good second issue`.
-4. Maintainers with write, maintain or admin permission can use `/assign @user`
-   and `/unassign @user`. Assignment requires completed triage and available
+4. Triagers and maintainers with triage, write, maintain or admin permission can use
+   `/assign @user` and `/unassign @user`. The command does not remove
+   `status: needs-triage`; triage stays a separate maintainer step. Assignment requires completed triage and available
    capacity. Issues already assigned to someone else require coordination.
 5. The issue-assigned event also checks assignments made through GitHub's UI or
    API. Self-assignment is reversed with an explanation. A queued event does not

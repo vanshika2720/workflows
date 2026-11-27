@@ -92,13 +92,16 @@ async function run({ github, context, core, start, now = Date.now() }) {
     try { await work(); } catch (error) { errors.push(new Error(`${description}: ${error.message}`, { cause: error })); }
   }
   const permissionCache = new Map();
-  async function maintainer(login) {
+  async function permission(login) {
     if (!permissionCache.has(login)) {
       const { data } = await api.repos.getCollaboratorPermissionLevel({ ...repo, username: login });
-      permissionCache.set(login, ['admin', 'maintain', 'write'].includes(data.permission));
+      permissionCache.set(login, data.permission);
     }
     return permissionCache.get(login);
   }
+  const maintainer = async login => ['admin', 'maintain', 'write'].includes(await permission(login));
+  // Assignment commands are also open to triagers, who cannot otherwise write.
+  const triager = async login => await maintainer(login) || await permission(login) === 'triage';
   const botComment = (comment, marker) => comment.user.login === BOT && comment.user.type === 'Bot' && comment.body?.startsWith(marker);
   async function say(number, key, text) {
     const marker = `<!-- kubescape-policy:${key} -->`;
@@ -154,8 +157,8 @@ async function run({ github, context, core, start, now = Date.now() }) {
     if ((await comments(number)).some(c => botComment(c, `<!-- kubescape-policy:${key} -->`))) return;
     const actor = comment.user.login;
     const manual = Boolean(match[2] || match[3]);
-    if (manual && !await maintainer(actor)) {
-      await say(number, key, 'Only maintainers can assign or unassign other contributors.');
+    if (manual && !await triager(actor)) {
+      await say(number, key, 'Only triagers and maintainers can assign or unassign other contributors.');
       return;
     }
     const user = match[2] ?? match[3] ?? actor;
@@ -408,7 +411,7 @@ async function run({ github, context, core, start, now = Date.now() }) {
         const actor = latest.actor.login;
         let problem = '';
         if (sameUser(actor, target)) problem = 'Self-assignment is not allowed. Please ask another maintainer to assign you.';
-        else if (actor !== BOT && !await maintainer(actor)) problem = 'Only maintainers can assign contributors.';
+        else if (actor !== BOT && !await triager(actor)) problem = 'Only triagers and maintainers can assign contributors.';
         else if (actor !== BOT) {
           const assignments = await list(api.issues.listForRepo, { state: 'open', assignee: target });
           problem = assignmentProblem({ ...current, assignees: [] }, target, assignments.filter(i => i.number !== number));

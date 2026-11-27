@@ -77,6 +77,53 @@ test('only maintainers can use manual assignment commands', async () => {
   assert.equal(f.state.issues.get(1).assignees[0].login, 'bob');
 });
 
+test('unassigning in the GitHub UI removes the Assigned label only when nobody remains assigned', async () => {
+  const unassigned = (f, login) => f.execute('issues', { action: 'unassigned', issue: f.state.issues.get(1), assignee: user(login), sender: user('maintainer') });
+  const none = fixture({ issues: [issue(1, { labels: [label(config.assignedLabel)] })] });
+  await unassigned(none, 'bob');
+  assert.equal(none.state.issues.get(1).labels.some(l => l.name === config.assignedLabel), false);
+  const other = fixture({ issues: [issue(1, { labels: [label(config.assignedLabel)], assignees: [user('carol')] })] });
+  await unassigned(other, 'bob');
+  assert.equal(other.state.issues.get(1).labels.some(l => l.name === config.assignedLabel), true);
+  await unassigned(none, 'bob'); // a repeated or queued event is a no-op
+  assert.equal(none.state.issues.get(1).labels.length, 0);
+});
+
+test('an issue keeps the Assigned label and its expiry reminder when another assignee remains', async () => {
+  const f = fixture({ day: 6, issues: [issue(1, { labels: [label(config.assignedLabel)], assignees: [user('carol'), user('bob')] })] });
+  f.state.issues.get(1).assignees = [user('carol')]; // bob was unassigned in the UI
+  await f.execute('issues', { action: 'unassigned', issue: f.state.issues.get(1), assignee: user('bob'), sender: user('maintainer') });
+  assert.equal(f.state.issues.get(1).labels.some(l => l.name === config.assignedLabel), true);
+  await f.execute('schedule');
+  const reminders = (f.state.comments.get(1) ?? []).filter(c => c.body.includes('please share an update'));
+  assert.equal(reminders.length, 1);
+  assert.match(reminders[0].body, /@carol/);
+  assert.equal(f.state.issues.get(1).assignees.length, 1);
+});
+
+test('a queued unassigned event does not strip the label after a newer assignment', async () => {
+  const f = fixture({ issues: [issue(1, { labels: [label(config.assignedLabel)], assignees: [user('bob')] })] });
+  await f.execute('issues', { action: 'unassigned', issue: issue(1), assignee: user('alice'), sender: user('maintainer') });
+  assert.equal(f.state.issues.get(1).labels.some(l => l.name === config.assignedLabel), true);
+});
+
+test('/unassign and /unassign-me only claim a release when the user was assigned', async () => {
+  const f = fixture({ issues: [issue(1, { labels: [label(config.assignedLabel)], assignees: [user('bob')] })] });
+  f.state.permissions.set('carol', 'read');
+  const bodies = () => (f.state.comments.get(1) ?? []).filter(c => c.user.type === 'Bot').map(c => c.body.split('\n')[1]);
+  await f.command(1, '/unassign @carol', 'maintainer');
+  await f.command(1, '/unassign-me', 'carol');
+  assert.deepEqual(bodies(), ['@maintainer, carol is not assigned to this issue.', '@carol, you are not assigned to this issue.']);
+  assert.equal(f.state.mutations.filter(m => m[0] === 'unassign').length, 0);
+  assert.deepEqual(f.state.issues.get(1).assignees, [user('bob')]);
+  await f.command(1, '/unassign @bob', 'maintainer');
+  assert.equal(bodies().at(-1), '@bob, your assignment has been released.');
+  assert.equal(f.state.issues.get(1).assignees.length, 0);
+  assert.equal(f.state.issues.get(1).labels.some(l => l.name === config.assignedLabel), false);
+  await f.command(1, '/unassign @bob', 'maintainer'); // repeating is safe and honest
+  assert.equal(bodies().at(-1), '@maintainer, bob is not assigned to this issue.');
+});
+
 test('new issues get needs-triage even when created without a template', async () => {
   const f = fixture({ issues: [issue(1)] });
   f.state.events.set(1, []);

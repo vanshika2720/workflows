@@ -26,7 +26,10 @@ apply after activation, including to draft PRs.
    API. Self-assignment is reversed with an explanation. A queued event does not
    undo a later valid assignment by another maintainer. GitHub administrators
    retain control of repository settings; this workflow enforces the process
-   while enabled, rather than removing their platform permissions.
+   while enabled, rather than removing their platform permissions. When an assignment is
+   removed through the UI and nobody remains assigned, the `📍 Assigned` label is
+   removed too. `/unassign` and `/unassign-me` say so when the user was not
+   assigned instead of reporting a release.
 
 An inactive assignment receives a reminder after four days and becomes eligible
 for release after 14 days without progress. The bot waits at least one day after

@@ -164,8 +164,11 @@ async function run({ github, context, core, start, now = Date.now() }) {
       return;
     }
     if (match[1].startsWith('unassign')) {
+      const wasAssigned = assignedTo(await getIssue(number), user);
       await unassign(number, user);
-      await say(number, key, `@${user}, your assignment has been released.`);
+      // Do not claim a release (or ping the user) when there was nothing to release.
+      await say(number, key, wasAssigned ? `@${user}, your assignment has been released.`
+        : `@${actor}, ${sameUser(user, actor) ? 'you are' : `${user} is`} not assigned to this issue.`);
       return;
     }
     const issue = await ensureTriage(number);
@@ -395,6 +398,11 @@ async function run({ github, context, core, start, now = Date.now() }) {
     }
   }
   if (eventName === 'issue_comment') await handleCommand(payload);
+  if (eventName === 'issues' && payload.action === 'unassigned') {
+    // An unassignment made in the GitHub UI must not leave the label on an
+    // issue nobody holds. Read the live issue: a newer assignment keeps it.
+    if (!(await getIssue(payload.issue.number)).assignees.length) await removeLabel(payload.issue.number, config.assignedLabel);
+  }
   if (eventName === 'issues' && payload.action === 'assigned') {
     const number = payload.issue.number;
     const target = payload.assignee?.login;

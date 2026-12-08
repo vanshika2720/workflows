@@ -1,14 +1,7 @@
 name: pull_request_created
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
-    branches:
-      - 'master'
-      - 'main'
-    paths-ignore:
-      - '**/**.md' ### Do not run the workflow if Markdown files changed.
-      - '.github/workflows/*' ### Do not run the workflow if files under path: .github/workflows/* changed.
-
+  # Reusable only: a direct run has no inputs to pass on to go-basic-tests.yaml,
+  # which pr.yaml already validates with explicit inputs.
   workflow_call:
     inputs:
       GO_VERSION:

@@ -30,11 +30,12 @@ jobs:
       # TEST_MULTI_ENVIRONMENTS: true
     secrets: inherit
 
-  # Validate release files and release pkg. 
+  # Validate release files and release pkg without publishing a release:
+  # fork PR tokens cannot write contents, and a PR run must not tag unmerged code.
   validate-package-releaser-file:
     needs: validate-go-basic-tests-file
     permissions:
-      contents: write
+      contents: read
       pull-requests: write
     uses: ./.github/workflows/package-release.yaml
     with:
@@ -43,6 +44,5 @@ jobs:
       IS_DRAFT: false
       BUILD_PATH: "./testdata/."
       UNIT_TESTS_PATH: "./testdata/."
+      CREATE_RELEASE: false
     secrets: inherit
-
-  # TODO: Remove created tag
